@@ -40,7 +40,8 @@ pub fn build_container_spec(job: &Job, limits: &Limits) -> Value {
             "Privileged": false,
             "ReadonlyRootfs": false,
             "AutoRemove": false,
-            "LogConfig": {"Type": "none"},
+            // No LogConfig: the daemon default (json-file, host rotation) is required —
+            // GET /containers/{id}/logs cannot read a container with the `none` driver.
             "Tmpfs": {"/tmp": "rw,noexec,nosuid,size=64m"}
         }
     })
@@ -107,7 +108,9 @@ mod tests {
         assert_eq!(hc["Privileged"], false);
         assert_eq!(hc["ReadonlyRootfs"], false);
         assert_eq!(hc["AutoRemove"], false);
-        assert_eq!(hc["LogConfig"]["Type"], "none");
+        // Default daemon logging (json-file with host rotation) — LogConfig `none` would
+        // make GET /containers/{id}/logs fail ("logging driver does not support reading").
+        assert!(hc.get("LogConfig").is_none());
         assert_eq!(hc["Tmpfs"]["/tmp"], "rw,noexec,nosuid,size=64m");
 
         for forbidden in ["Binds", "PortBindings", "CapAdd", "Devices", "ExtraHosts"] {

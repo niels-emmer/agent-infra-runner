@@ -43,7 +43,7 @@ The full agent-facing contract is in [API.md](API.md).
 
 ## Isolation
 
-- Fixed container spec (pure function, unit-tested): `NetworkMode: none`, `CapDrop: ALL`, `SecurityOpt: no-new-privileges`, `Memory` / `NanoCpus` / `PidsLimit` from env, `LogConfig: none`, `Tmpfs: /tmp`, `User: 10001:10001`, `WorkingDir: /work`. **No binds, no ports, no privileged, no cap_add, no devices, no extra hosts.**
+- Fixed container spec (pure function, unit-tested): `NetworkMode: none`, `CapDrop: ALL`, `SecurityOpt: no-new-privileges`, `Memory` / `NanoCpus` / `PidsLimit` from env, `Tmpfs: /tmp`, `User: 10001:10001`, `WorkingDir: /work` (daemon-default logging so the log endpoint is readable; the container is deleted after the run). **No binds, no ports, no privileged, no cap_add, no devices, no extra hosts.**
 - `Entrypoint: [cmd[0]]`, `Cmd: cmd[1..]` — no shell interpretation.
 - Docker access goes through a dedicated socket-proxy sidecar (`CONTAINERS=1`, `POST=1`) on the runner's private network; the runner never forwards caller-supplied Docker JSON.
 - On timeout the container is killed; on every path (success or error) the container is deleted.

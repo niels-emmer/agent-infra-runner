@@ -17,7 +17,7 @@ cargo run -- serve          # needs MCP_TOKEN (>=16 chars) AND RUNNER_IMAGES; PO
 ## Architecture map
 
 - `src/validate.rs` — job validation: exact image allowlist match, `cmd` argv rules, `env`/`files`/`stdin`/`owner` limits (`Job` struct).
-- `src/spec.rs` — `build_container_spec`: the **pure, fixed** container spec (no binds/ports/privileged/cap_add/devices, network none, caps dropped, no-new-privileges, memory/nano-cpus/pids, LogConfig none, Tmpfs /tmp, User 10001:10001, WorkingDir /work).
+- `src/spec.rs` — `build_container_spec`: the **pure, fixed** container spec (no binds/ports/privileged/cap_add/devices, network none, caps dropped, no-new-privileges, memory/nano-cpus/pids, Tmpfs /tmp, User 10001:10001, WorkingDir /work).
 - `src/tar.rs` — builds the `/work` tar archive (`files` + `/work/.runner-stdin`), entries owned by 10001:10001.
 - `src/docker.rs` — the job flow against the Docker proxy: create → optional archive PUT → start → poll inspect → kill on deadline → logs demux → **always** delete; `RunOptions` holds injectable poll interval/timeout.
 - `src/store.rs` — SQLite run ledger (`runs`), `status_for`, `list`/`get`/`insert`; never stores stdout/stderr.
@@ -31,7 +31,7 @@ cargo run -- serve          # needs MCP_TOKEN (>=16 chars) AND RUNNER_IMAGES; PO
 
 - **Bearer on everything except `GET /healthz`**. `MCP_TOKEN_FILE` wins over `MCP_TOKEN`; fail-closed; constant-time compare.
 - **`RUNNER_IMAGES` is required**: unset/empty → the service refuses to start (fail closed). Image match is exact; `image_not_allowed` lists the allowed images. Images must be pre-pulled; the runner never pulls.
-- **The container spec is a pure function and must stay fixed.** No `Binds`, `PortBindings`, `Privileged`, `CapAdd`, `Devices`, `ExtraHosts`; `NetworkMode: none`; `CapDrop: ["ALL"]`; `SecurityOpt: ["no-new-privileges"]`; `LogConfig: none`; `Tmpfs: {"/tmp": ...}`. A unit test asserts these invariants on the built JSON. Never accept raw Docker JSON from a caller.
+- **The container spec is a pure function and must stay fixed.** No `Binds`, `PortBindings`, `Privileged`, `CapAdd`, `Devices`, `ExtraHosts`; `NetworkMode: none`; `CapDrop: ["ALL"]`; `SecurityOpt: ["no-new-privileges"]`; `Tmpfs: {"/tmp": ...}`; **no `LogConfig`** — the daemon default is required so `GET /containers/{id}/logs` can read the output (`none` returns "logging driver does not support reading"). A unit test asserts these invariants on the built JSON. Never accept raw Docker JSON from a caller.
 - **The Docker socket lives only in the `dockerproxy` sidecar** (`CONTAINERS=1`, `POST=1`, read-only mount, no published ports, private `agent-infra-runner-net`). The runner never mounts the socket itself.
 - **`stdin` is a file (`/work/.runner-stdin`)**, not an attach/hijack stream — the proxy does not carry hijacked connections. Documented in API/README/HELP.
 - **The container is always deleted** (cleanup path) even on start failure/timeout; on deadline `kill` is called and `timed_out: true`; `exit_code` may be null then.

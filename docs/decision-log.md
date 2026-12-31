@@ -14,7 +14,7 @@
 - **The container spec is a pure, fixed function** (`spec::build_container_spec`) that never
   accepts raw Docker JSON from a caller: `NetworkMode: none`, `CapDrop: ["ALL"]`,
   `SecurityOpt: ["no-new-privileges"]`, `Memory`/`NanoCpus`/`PidsLimit` from env caps,
-  `LogConfig: none`, `Tmpfs: /tmp`, `User: 10001:10001`, `WorkingDir: /work`, `Entrypoint:
+  `Tmpfs: /tmp`, `User: 10001:10001`, `WorkingDir: /work`, `Entrypoint:
   [cmd[0]]`, `Cmd: cmd[1..]`. No binds, no ports, no privileged, no cap_add, no devices, no
   extra hosts; unit tests assert their absence on the built JSON.
 - **Image allowlist is required and fail-closed** (`RUNNER_IMAGES`, exact match). Images are
@@ -45,3 +45,14 @@
   empty allowlist and rejecting every job; the error names the variable and shows an example.
 - **CLI**: `images`, `run` (`--file local:container`, `--stdin file`, `--env K=V`, `--timeout`,
   `--owner`), `runs` are thin HTTP clients over `/v1`.
+
+## 2026-12-31 — fix: drop `LogConfig: none` so container logs are readable
+
+- **Bug found in live verification:** a run returned `stdout` containing
+  `{"message":"configured logging driver does not support reading"}` — Docker cannot serve
+  `GET /containers/{id}/logs` for a container created with the `none` logging driver.
+- **Fix:** omit `LogConfig` from `build_container_spec` so the daemon default applies
+  (json-file with the host's `max-size 10m, max-file 3` rotation). The container is deleted
+  after the run, so the log files go with it; host-side rotation bounds a runaway producer.
+- **Test:** the spec invariant test now asserts `HostConfig` carries no `LogConfig` key.
+  Re-verified live: `run` on `alpine:latest` returns the real stdout/stderr and exit code.
