@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1] — 2026-12-31
+
+- Fix (found in live verification): drop `LogConfig: none` from the container spec — Docker cannot
+  serve `GET /containers/{id}/logs` for the `none` logging driver, so stdout/stderr came back as a
+  logging-driver error. The daemon default (json-file, host rotation) now applies.
+- Fix (found in live verification): decode HTTP `Transfer-Encoding: chunked` responses in the raw
+  client — Docker's `/logs` stream is chunked through the socket proxy, which shifted the multiplexed
+  frames and left a trailing `0\r\n\r\n` terminator.
+
 ## [0.1.0] — 2026-12-31
 
 - Initial release: sandbox executor — one command per clean, disposable, allowlisted container
