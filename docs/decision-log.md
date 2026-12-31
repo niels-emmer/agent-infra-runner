@@ -56,3 +56,16 @@
   after the run, so the log files go with it; host-side rotation bounds a runaway producer.
 - **Test:** the spec invariant test now asserts `HostConfig` carries no `LogConfig` key.
   Re-verified live: `run` on `alpine:latest` returns the real stdout/stderr and exit code.
+
+## 2026-12-31 — fix: decode HTTP chunked responses from the Docker proxy
+
+- **Bug found in live verification:** `run` returned stdout shifted by four bytes with a trailing
+  `\r\n0\r\n\r\n`. Docker's `GET /containers/{id}/logs` responds `Transfer-Encoding: chunked`
+  (through the socket proxy too); `raw_http` took everything after the header terminator as the
+  body without decoding chunk framing.
+- **Fix:** `raw_http` now parses the response headers — chunked bodies go through
+  `decode_chunked` (chunk extensions tolerated; malformed bodies error), and a `Content-Length`
+  header truncates the buffer to its declared length.
+- **Tests:** `decode_chunked_removes_framing_and_terminator`, and
+  `chunked_log_stream_survives_decode_then_demux` (chunked, split-mid-frame body → demux →
+  correct stdout/stderr). Re-verified live after redeploy.
