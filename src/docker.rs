@@ -265,11 +265,55 @@ fn raw_http(
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
         .ok_or_else(|| anyhow!("malformed HTTP status line"))?;
-    let body_bytes = raw[split + 4..].to_vec();
+    let mut body_bytes = raw[split + 4..].to_vec();
+    // Docker's /logs response is chunked (through the socket proxy too): decode the
+    // chunk framing or the multiplexed log stream is shifted and gains a trailing
+    // "0\r\n\r\n" terminator.
+    let mut chunked = false;
+    let mut content_length: Option<usize> = None;
+    for line in head_text.lines().skip(1) {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+            chunked = true;
+        } else if let Some(value) = lower.strip_prefix("content-length:") {
+            content_length = value.trim().parse::<usize>().ok();
+        }
+    }
+    if chunked {
+        body_bytes = decode_chunked(&body_bytes)
+            .ok_or_else(|| anyhow!("malformed chunked HTTP body from the docker proxy"))?;
+    } else if let Some(len) = content_length {
+        body_bytes.truncate(len.min(body_bytes.len()));
+    }
     Ok(RawResponse {
         status,
         body: body_bytes,
     })
+}
+
+/// Decode an HTTP/1.1 chunked transfer-encoded body.
+pub fn decode_chunked(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    loop {
+        let line_end = raw[i..].windows(2).position(|w| w == b"\r\n")? + i;
+        let size_line = std::str::from_utf8(&raw[i..line_end]).ok()?;
+        let hex_part = size_line.split(';').next()?.trim();
+        let size = usize::from_str_radix(hex_part, 16).ok()?;
+        i = line_end + 2;
+        if size == 0 {
+            break;
+        }
+        if i + size > raw.len() {
+            return None;
+        }
+        out.extend_from_slice(&raw[i..i + size]);
+        i += size;
+        if raw[i..].starts_with(b"\r\n") {
+            i += 2;
+        }
+    }
+    Some(out)
 }
 
 /// Demux the Docker multiplexed log stream (8-byte header: stream type, 3 zero bytes,
@@ -340,5 +384,43 @@ mod tests {
         assert!(truncated);
         assert_eq!(out, "01234");
         assert_eq!(err, "");
+    }
+
+    fn chunk(payload: &[u8]) -> Vec<u8> {
+        let mut v = format!("{:x}\r\n", payload.len()).into_bytes();
+        v.extend_from_slice(payload);
+        v.extend_from_slice(b"\r\n");
+        v
+    }
+
+    #[test]
+    fn decode_chunked_removes_framing_and_terminator() {
+        let mut body = chunk(b"hello ");
+        body.extend(chunk(b"world"));
+        body.extend_from_slice(b"0\r\n\r\n");
+        assert_eq!(decode_chunked(&body).unwrap(), b"hello world");
+
+        // Chunk extensions are tolerated; a truncated body is rejected.
+        let with_ext = b"5;name=v\r\nhello\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked(with_ext).unwrap(), b"hello");
+        assert!(decode_chunked(b"not-a-chunk\r\n").is_none());
+        assert!(decode_chunked(b"a\r\nshort").is_none());
+    }
+
+    #[test]
+    fn chunked_log_stream_survives_decode_then_demux() {
+        // Docker's /logs response arrives chunked: chunk framing around multiplexed frames.
+        let mut frames = frame(1, b"hi-from-runner\n");
+        frames.extend(frame(2, b"err-line\n"));
+        let mut body = Vec::new();
+        for part in frames.chunks(7) {
+            body.extend(chunk(part));
+        }
+        body.extend_from_slice(b"0\r\n\r\n");
+        let raw = decode_chunked(&body).unwrap();
+        let (out, err, truncated) = demux_logs(&raw, 1024);
+        assert_eq!(out, "hi-from-runner\n");
+        assert_eq!(err, "err-line\n");
+        assert!(!truncated);
     }
 }
